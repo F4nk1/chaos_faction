@@ -1,0 +1,19 @@
+(
+    levels: [
+        (level_id: 1, zone: 1, title: "Town Tussle", p1_lives: 5, ally: Some((14, 5)), enemies: [(char_id: 17, lives: 2, ai_level: 1), (char_id: 18, lives: 2, ai_level: 2), (char_id: 19, lives: 2, ai_level: 2)]),
+        (level_id: 2, zone: 1, title: "Tribal Trouble", p1_lives: 5, ally: Some((27, 3)), enemies: [(char_id: 1, lives: 3, ai_level: 1), (char_id: 1, lives: 3, ai_level: 1), (char_id: 1, lives: 2, ai_level: 2)]),
+        (level_id: 3, zone: 1, title: "Farmageddon", p1_lives: 5, ally: None, enemies: [(char_id: 13, lives: 3, ai_level: 1), (char_id: 13, lives: 3, ai_level: 2), (char_id: 2, lives: 3, ai_level: 2)]),
+        (level_id: 4, zone: 1, title: "Grave Situation", p1_lives: 5, ally: None, enemies: [(char_id: 3, lives: 4, ai_level: 1), (char_id: 3, lives: 4, ai_level: 2)]),
+        (level_id: 5, zone: 1, title: "Chaosseum", p1_lives: 5, ally: None, enemies: [(char_id: 4, lives: 2, ai_level: 2), (char_id: 8, lives: 2, ai_level: 2), (char_id: 9, lives: 3, ai_level: 2)]),
+        (level_id: 6, zone: 2, title: "Castle Hassle", p1_lives: 5, ally: Some((5, 5)), enemies: [(char_id: 6, lives: 4, ai_level: 2), (char_id: 6, lives: 4, ai_level: 2)]),
+        (level_id: 7, zone: 2, title: "Spaced Out", p1_lives: 5, ally: None, enemies: [(char_id: 7, lives: 4, ai_level: 2), (char_id: 7, lives: 4, ai_level: 2)]),
+        (level_id: 8, zone: 2, title: "Shore Booty", p1_lives: 5, ally: None, enemies: [(char_id: 10, lives: 5, ai_level: 2)]),
+        (level_id: 9, zone: 2, title: "Mansion Melee", p1_lives: 5, ally: None, enemies: [(char_id: 11, lives: 4, ai_level: 2), (char_id: 12, lives: 3, ai_level: 2)]),
+        (level_id: 10, zone: 2, title: "Technichaos", p1_lives: 5, ally: Some((24, 3)), enemies: [(char_id: 25, lives: 4, ai_level: 3), (char_id: 25, lives: 3, ai_level: 3)]),
+        (level_id: 11, zone: 3, title: "Lava Palaver", p1_lives: 5, ally: None, enemies: [(char_id: 22, lives: 4, ai_level: 2), (char_id: 22, lives: 4, ai_level: 3)]),
+        (level_id: 12, zone: 3, title: "Scaffold Scuffle", p1_lives: 5, ally: Some((23, 5)), enemies: [(char_id: 14, lives: 3, ai_level: 2), (char_id: 16, lives: 3, ai_level: 3)]),
+        (level_id: 13, zone: 3, title: "Snow Brawl", p1_lives: 5, ally: None, enemies: [(char_id: 20, lives: 4, ai_level: 2), (char_id: 21, lives: 4, ai_level: 3)]),
+        (level_id: 14, zone: 3, title: "Crate Factory", p1_lives: 5, ally: None, enemies: [(char_id: 26, lives: 3, ai_level: 2), (char_id: 26, lives: 3, ai_level: 3), (char_id: 26, lives: 3, ai_level: 3)]),
+        (level_id: 15, zone: 3, title: "Chaos Tower", p1_lives: 7, ally: None, enemies: [(char_id: 42, lives: 2, ai_level: 2), (char_id: 42, lives: 2, ai_level: 2), (char_id: 41, lives: 4, ai_level: 3)]),
+    ],
+)

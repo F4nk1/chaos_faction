@@ -1,0 +1,6 @@
+/target
+/chaos_faction_2.swf
+/cf2_extracted
+**/*.rs.bk
+*.log
+.DS_Store
