@@ -21,7 +21,7 @@ impl Default for ArenaCamera {
             shake_x: 0.0,
             shake_y: 0.0,
             shake_mag: 0.0,
-            zoom_scale: 1.0,
+            zoom_scale: 1.06,
         }
     }
 }
@@ -65,7 +65,7 @@ impl ArenaCamera {
         let span_y = (ymax - ymin) + 220.0;
         let desired_zoom = (STAGE_W / span_x.max(STAGE_W))
             .min(STAGE_H / span_y.max(STAGE_H))
-            .clamp(0.72, 1.08);
+            .clamp(0.78, 1.12);
         self.zoom_scale += (desired_zoom - self.zoom_scale) * (smooth * 0.6);
 
         // Screen shake decay
@@ -81,8 +81,7 @@ impl ArenaCamera {
         }
     }
 
-    /// Builds a `macroquad::Camera2D` preserving the 800×600 logical coordinate system on any window size.
-    pub fn to_camera2d(&self) -> Camera2D {
+    pub fn view_size(&self) -> Vec2 {
         let sw = screen_width().max(1.0);
         let sh = screen_height().max(1.0);
         let aspect_win = sw / sh;
@@ -93,10 +92,15 @@ impl ArenaCamera {
         } else {
             (STAGE_W / self.zoom_scale, (STAGE_W / aspect_win) / self.zoom_scale)
         };
+        vec2(view_w, view_h)
+    }
 
+    /// Builds a `macroquad::Camera2D` preserving the 800×600 logical coordinate system on any window size.
+    pub fn to_camera2d(&self) -> Camera2D {
+        let v = self.view_size();
         Camera2D {
             target: vec2(self.target_x + self.shake_x, self.target_y + self.shake_y),
-            zoom: vec2(2.0 / view_w, 2.0 / view_h),
+            zoom: vec2(2.0 / v.x, 2.0 / v.y),
             ..Default::default()
         }
     }

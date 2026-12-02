@@ -10,7 +10,7 @@
             sky_rgb: (110, 165, 225),
             sky_layer: Some((path: "assets/maps/sky_01.png", x: -541.8, y: -353.5, w: 1057.5, h: 709.0)),
             stage_layer: Some((path: "assets/maps/stage_01.png", x: -486.75, y: -163.25, w: 985.5, h: 527.5)),
-            fg_layer: Some((path: "assets/maps/fg_01.png", x: -486.75, y: -163.25, w: 985.5, h: 527.5)),
+            fg_layer: Some((path: "assets/maps/fg_01.png", x: -460.8, y: 127.05, w: 921.0, h: 235.0)),
             platforms: [
                 (x: -3.25, y: 114.95, width: 672.6, height: 29.0, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
                 (x: 30.5, y: -137.35, width: 192.69, height: 29.0, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
@@ -112,7 +112,7 @@
             sky_rgb: (42, 38, 68),
             sky_layer: Some((path: "assets/maps/sky_04.png", x: -509.85, y: -311.1, w: 1160.0, h: 690.0)),
             stage_layer: Some((path: "assets/maps/stage_04.png", x: -462.49, y: -540.0, w: 910.0, h: 856.0)),
-            fg_layer: Some((path: "assets/maps/fg_04.png", x: -462.49, y: -540.0, w: 910.0, h: 856.0)),
+            fg_layer: Some((path: "assets/maps/fg_04.png", x: -231.15, y: 140.75, w: 243.0, h: 166.0)),
             platforms: [
                 (x: -388.8, y: -28.4, width: 94.35, height: 24.8, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
                 (x: -283.25, y: 143.35, width: 206.77, height: 24.8, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
@@ -284,7 +284,7 @@
             sky_rgb: (45, 30, 42),
             sky_layer: Some((path: "assets/maps/sky_09.png", x: -600.8, y: -300.0, w: 1245.0, h: 741.0)),
             stage_layer: Some((path: "assets/maps/stage_09.png", x: -485.35, y: -422.35, w: 949.0, h: 776.5)),
-            fg_layer: Some((path: "assets/maps/fg_09.png", x: -507.0, y: -422.35, w: 1010.5, h: 789.5)),
+            fg_layer: Some((path: "assets/maps/fg_09.png", x: -485.35, y: -395.5, w: 949.0, h: 750.0)),
             platforms: [
                 (x: -0.55, y: -30.8, width: 297.77, height: 29.0, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
                 (x: 72.25, y: 172.5, width: 652.76, height: 29.0, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
@@ -429,7 +429,7 @@
             hazard: SlipperyIce,
             sky_rgb: (160, 205, 235),
             sky_layer: Some((path: "assets/maps/sky_13.png", x: -550.8, y: -366.14, w: 1122.0, h: 709.5)),
-            stage_layer: Some((path: "assets/maps/stage_13.png", x: -550.55, y: -45.5, w: 1101.5, h: 312.0)),
+            stage_layer: Some((path: "assets/maps/stage_13.png", x: -550.55, y: -44.95, w: 1101.5, h: 266.0)),
             fg_layer: None,
             platforms: [
                 (x: -431.35, y: 94.7, width: 141.32, height: 29.0, friction: 1.05, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),
@@ -460,7 +460,7 @@
             hazard: CrateChutes,
             sky_rgb: (65, 62, 58),
             sky_layer: Some((path: "assets/maps/sky_14.png", x: -531.31, y: -304.05, w: 1130.0, h: 671.5)),
-            stage_layer: Some((path: "assets/maps/stage_14.png", x: -575.12, y: -540.0, w: 1152.5, h: 934.0)),
+            stage_layer: Some((path: "assets/maps/stage_14.png", x: -370.4, y: -540.0, w: 778.5, h: 934.0)),
             fg_layer: Some((path: "assets/maps/fg_14.png", x: -290.83, y: -526.6, w: 587.5, h: 255.0)),
             platforms: [
                 (x: -192.1, y: -174.2, width: 173.88, height: 29.0, friction: 1.2, bounce: 0.0, move_amp_x: 0.0, move_amp_y: 0.0, move_speed: 0.0),

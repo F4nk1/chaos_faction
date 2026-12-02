@@ -63,6 +63,7 @@ impl HudState {
         &self,
         snap: &WorldSnapshot,
         config: &MatchConfig,
+        map_name: &str,
         weapons: &WeaponCatalog,
         net_label: &str,
         cam: &Camera2D,
@@ -70,58 +71,60 @@ impl HudState {
         let sw = screen_width();
         let sh = screen_height();
 
-        // Top bar: Mode, Map, Net/FPS info
-        draw_rectangle(0.0, 0.0, sw, 32.0, Color::new(0.05, 0.06, 0.1, 0.72));
+        // Top bar
+        draw_rectangle(0.0, 0.0, sw, 34.0, Color::new(0.04, 0.05, 0.09, 0.78));
         let mode_txt = match config.mode {
-            GameMode::Deathmatch(DeathmatchSubMode::LastStanding) => "DEATHMATCH: LAST STANDING",
-            GameMode::Deathmatch(DeathmatchSubMode::MostKills) => "DEATHMATCH: MOST KILLS",
-            GameMode::Deathmatch(DeathmatchSubMode::CaptureThePlunger) => "CAPTURE THE PLUNGER",
-            GameMode::Survival => "SURVIVAL MODE",
+            GameMode::Campaign { level_id } => {
+                format!("CAMPAIGN STAGE {}/15: {}", level_id, map_name.to_uppercase())
+            }
+            GameMode::Deathmatch(DeathmatchSubMode::LastStanding) => {
+                format!("LAST STANDING // {}", map_name.to_uppercase())
+            }
+            GameMode::Deathmatch(DeathmatchSubMode::MostKills) => {
+                format!("MOST KILLS (FIRST TO {}) // {}", config.target_kills, map_name.to_uppercase())
+            }
+            GameMode::Deathmatch(DeathmatchSubMode::CaptureThePlunger) => {
+                format!("CAPTURE THE PLUNGER // {}", map_name.to_uppercase())
+            }
+            GameMode::Survival => {
+                format!("SURVIVAL WAVE {} // {}", snap.survival_wave, map_name.to_uppercase())
+            }
         };
-        draw_text(mode_txt, 14.0, 22.0, 18.0, GOLD);
-        if config.mode == GameMode::Survival {
-            draw_text(
-                &format!("WAVE {}", snap.survival_wave),
-                sw * 0.5 - 40.0,
-                22.0,
-                20.0,
-                ORANGE,
-            );
-        }
+        draw_text(&mode_txt, 14.0, 23.0, 19.0, GOLD);
+
         let info = format!(
-            "{} | Tick {} | {} FPS | [ESC] Lobby",
+            "{} | {} FPS | [F3] Hitboxes | [ESC] Exit",
             net_label,
-            snap.tick,
             get_fps()
         );
         let tw = measure_text(&info, None, 16, 1.0).width;
-        draw_text(&info, sw - tw - 14.0, 21.0, 16.0, LIGHTGRAY);
+        draw_text(&info, sw - tw - 14.0, 22.0, 16.0, LIGHTGRAY);
 
-        // Killfeed (top-right)
+        // Killfeed
         for (i, kf) in self.killfeed.iter().enumerate() {
-            let y = 50.0 + i as f32 * 24.0;
+            let y = 52.0 + i as f32 * 24.0;
             let w = measure_text(&kf.text, None, 17, 1.0).width + 18.0;
             draw_rectangle(sw - w - 12.0, y - 16.0, w, 22.0, Color::new(0.0, 0.0, 0.0, 0.65));
             draw_text(&kf.text, sw - w - 3.0, y, 17.0, WHITE);
         }
 
-        // Offscreen pointers (`DefineSprite_485_offScreen`)
+        // Offscreen pointers
         for p in &snap.players {
             if p.is_dead() || !p.ingame {
                 continue;
             }
             let sp = cam.world_to_screen(vec2(p.x, p.y - 20.0));
-            if sp.x < 0.0 || sp.x > sw || sp.y < 32.0 || sp.y > sh - 84.0 {
+            if sp.x < 0.0 || sp.x > sw || sp.y < 34.0 || sp.y > sh - 86.0 {
                 let px = sp.x.clamp(22.0, sw - 22.0);
-                let py = sp.y.clamp(48.0, sh - 96.0);
+                let py = sp.y.clamp(50.0, sh - 98.0);
                 let col = team_color(p.team);
-                draw_circle(px, py, 14.0, Color::new(0.0, 0.0, 0.0, 0.75));
+                draw_circle(px, py, 14.0, Color::new(0.0, 0.0, 0.0, 0.78));
                 draw_circle_lines(px, py, 14.0, 2.5, col);
                 draw_text(&format!("P{}", p.id), px - 9.0, py + 5.0, 16.0, col);
             }
         }
 
-        // Bottom fighter status cards (`p stats`)
+        // Bottom fighter status cards
         let n = snap.players.len().max(1);
         let card_w = ((sw - 40.0) / n as f32).min(210.0);
         let total_w = card_w * n as f32 + (n.saturating_sub(1) as f32) * 8.0;
@@ -131,7 +134,7 @@ impl HudState {
         for (i, p) in snap.players.iter().enumerate() {
             let cx = start_x + i as f32 * (card_w + 8.0);
             let col = team_color(p.team);
-            draw_rectangle(cx, card_y, card_w, 70.0, Color::new(0.06, 0.07, 0.11, 0.84));
+            draw_rectangle(cx, card_y, card_w, 70.0, Color::new(0.05, 0.06, 0.11, 0.86));
             draw_rectangle_lines(
                 cx,
                 card_y,
@@ -141,7 +144,6 @@ impl HudState {
                 if p.is_rage() { GOLD } else { col },
             );
 
-            // Name & Lives / Kills / Flag Timer
             let short_name: String = p.name.chars().take(13).collect();
             draw_text(&short_name, cx + 8.0, card_y + 18.0, 16.0, WHITE);
 
@@ -162,19 +164,22 @@ impl HudState {
             let sw_stat = measure_text(&stat_str, None, 15, 1.0).width;
             draw_text(&stat_str, cx + card_w - sw_stat - 8.0, card_y + 18.0, 15.0, YELLOW);
 
-            // Health bar
             let bar_w = card_w - 16.0;
             let hp_pct = (p.health / MAX_HEALTH).clamp(0.0, 1.0);
             draw_rectangle(cx + 8.0, card_y + 25.0, bar_w, 12.0, Color::new(0.2, 0.05, 0.05, 1.0));
-            let hp_col = if hp_pct > 0.45 { GREEN } else if hp_pct > 0.2 { ORANGE } else { RED };
+            let hp_col = if hp_pct > 0.45 {
+                GREEN
+            } else if hp_pct > 0.2 {
+                ORANGE
+            } else {
+                RED
+            };
             draw_rectangle(cx + 8.0, card_y + 25.0, bar_w * hp_pct, 12.0, hp_col);
 
-            // Shield bar
             let sh_pct = (p.shield / MAX_SHIELD).clamp(0.0, 1.0);
             draw_rectangle(cx + 8.0, card_y + 40.0, bar_w, 6.0, Color::new(0.08, 0.14, 0.22, 1.0));
             draw_rectangle(cx + 8.0, card_y + 40.0, bar_w * sh_pct, 6.0, SKYBLUE);
 
-            // Weapon & Ammo
             let wep_txt = if p.weapon_id != 0 {
                 let wname = weapons
                     .get(p.weapon_id)
@@ -189,18 +194,41 @@ impl HudState {
             draw_text(&wep_txt, cx + 8.0, card_y + 62.0, 14.0, LIGHTGRAY);
         }
 
-        // Match over overlay
         if snap.match_over {
-            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.55));
-            let winner_name = snap
-                .players
-                .iter()
-                .find(|p| p.id == snap.winner_id)
-                .map(|p| format!("{} WINS!", p.name))
-                .unwrap_or_else(|| "MATCH OVER!".into());
-            let tw = measure_text(&winner_name, None, 48, 1.0).width;
-            draw_text(&winner_name, (sw - tw) * 0.5, sh * 0.44, 48.0, GOLD);
-            let sub = "Press [ENTER] for Rematch or [ESC] to return to Lobby";
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.62));
+            let (headline, hcol, sub) = match config.mode {
+                GameMode::Campaign { level_id } => {
+                    if snap.winner_team == 1 {
+                        let next_msg = if level_id < 15 {
+                            "Press [ENTER] for Next Campaign Stage or [ESC] for Menu"
+                        } else {
+                            "CHAMPION OF CHAOS WORLD! Press [ENTER] to Replay or [ESC] for Menu"
+                        };
+                        ("STAGE CLEAR!".to_string(), GOLD, next_msg)
+                    } else {
+                        (
+                            "DEFEATED!".to_string(),
+                            RED,
+                            "Press [ENTER] to Retry Stage or [ESC] for Menu",
+                        )
+                    }
+                }
+                _ => {
+                    let wname = snap
+                        .players
+                        .iter()
+                        .find(|p| p.id == snap.winner_id)
+                        .map(|p| format!("{} WINS!", p.name))
+                        .unwrap_or_else(|| "MATCH OVER!".into());
+                    (
+                        wname,
+                        GOLD,
+                        "Press [ENTER] for Rematch or [ESC] to return to Lobby",
+                    )
+                }
+            };
+            let tw = measure_text(&headline, None, 50, 1.0).width;
+            draw_text(&headline, (sw - tw) * 0.5, sh * 0.44, 50.0, hcol);
             let sw2 = measure_text(sub, None, 22, 1.0).width;
             draw_text(sub, (sw - sw2) * 0.5, sh * 0.54, 22.0, WHITE);
         }

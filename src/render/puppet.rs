@@ -1,9 +1,10 @@
 use macroquad::prelude::*;
 
+use crate::core::constants::{STAGE_H, STAGE_W};
 use crate::core::map::{MapDef, MapLayerDef};
 use crate::core::physics::player_hurtbox;
 use crate::core::player::{Appearance, AttackKind, Player, PlayerState, HAND_GLOVES, PART_NONE};
-use crate::core::weapon::WeaponCatalog;
+use crate::core::weapon::{PowerUpKind, WeaponCatalog};
 use crate::core::world::{HazardEntitySnapshot, WorldSnapshot};
 
 use super::animations::{mat_mul, mat_trs, Mat2x3, PuppetFramePose};
@@ -41,6 +42,37 @@ fn draw_map_layer_tex(tex: &Texture2D, layer: &MapLayerDef, offset_x: f32, offse
     );
 }
 
+fn draw_sky_backdrop_tex(tex: &Texture2D, layer: &MapLayerDef, cam_target: Vec2, mirror: bool) {
+    // Ensure widescreen (16:9 / 21:9) viewports never expose cut-off sky edges while preserving 1/3 relative parallax!
+    let sw = screen_width().max(1.0);
+    let sh = screen_height().max(1.0);
+    let aspect = (sw / sh).max(STAGE_W / STAGE_H);
+    let needed_w = STAGE_H * aspect * 1.28 + 120.0;
+    let needed_h = STAGE_H * 1.28 + 100.0;
+    let cover = (needed_w / layer.w.max(1.0))
+        .max(needed_h / layer.h.max(1.0))
+        .max(1.0);
+
+    let w = layer.w * cover;
+    let h = layer.h * cover;
+    let cx = if mirror { -(layer.x + layer.w * 0.5) } else { layer.x + layer.w * 0.5 };
+    let cy = layer.y + layer.h * 0.5;
+    let draw_x = cx - w * 0.5 + cam_target.x * 0.66;
+    let draw_y = cy - h * 0.5 + cam_target.y * 0.66;
+
+    draw_texture_ex(
+        tex,
+        draw_x,
+        draw_y,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(w, h)),
+            flip_x: mirror,
+            ..Default::default()
+        },
+    );
+}
+
 /// Renders all 3 authentic 2x HD map layers (`sky` parallax -> `stage` -> entities & puppets -> `fg` overlay).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_world(
@@ -55,9 +87,9 @@ pub fn draw_world(
     assets: &GameAssets,
     local_player_id: u8,
 ) {
-    // 1. Layer 0: Parallax Sky / Backdrop (`DefineSprite_4720`, follows 2/3 of camera -> 1/3 relative parallax!)
+    // 1. Layer 0: Parallax Sky / Backdrop (`DefineSprite_4720`, seamless widescreen cover + 1/3 relative parallax!)
     if let (Some(sky_tex), Some(sky_def)) = (assets.map_skies.get(&map.id), map.sky_layer.as_ref()) {
-        draw_map_layer_tex(sky_tex, sky_def, cam_target.x * 0.66, cam_target.y * 0.66, mirror);
+        draw_sky_backdrop_tex(sky_tex, sky_def, cam_target, mirror);
     }
 
     // 2. Layer 1: Authentic Illustrated Stage & Walkable Art (`DefineSprite_5290` / `3375`)
@@ -76,31 +108,80 @@ pub fn draw_world(
         }
     }
 
-    // 3. Crates
+    // 3. Crates & Dropped Weapons (`DefineSprite_1223_crate` + weapon icon inside cage!)
     for c in &curr.crates {
-        let drawn = assets.props.as_ref().is_some_and(|at| {
-            at.draw_region("crate", c.x, c.y - 14.0, 1.0, 1.0, 0.0, WHITE)
-        });
-        if !drawn {
-            draw_rectangle(c.x - 14.0, c.y - 28.0, 28.0, 28.0, BROWN);
+        if c.dropped_by.is_some() {
+            // Loose weapon dropped by a fighter (`box._visible = false` in CF2)
+            let drawn = assets.weapons.as_ref().is_some_and(|wa| {
+                wa.draw_region(&format!("weapon_{}", c.weapon_id), c.x, c.y - 8.0, 0.85, 0.85, 0.0, WHITE)
+            });
+            if !drawn {
+                draw_rectangle(c.x - 10.0, c.y - 12.0, 20.0, 10.0, LIGHTGRAY);
+            }
+        } else {
+            let drawn = assets
+                .props
+                .as_ref()
+                .is_some_and(|at| at.draw_region("crate", c.x, c.y, 1.0, 1.0, 0.0, WHITE));
+            if !drawn {
+                draw_rectangle(c.x - 14.0, c.y - 28.0, 28.0, 28.0, BROWN);
+            }
+            if c.is_mystery {
+                draw_text("?", c.x - 6.0, c.y - 11.0, 24.0, BLACK);
+                draw_text("?", c.x - 7.0, c.y - 12.0, 24.0, Color::new(1.0, 0.95, 0.2, 1.0));
+            } else if let Some(wa) = &assets.weapons {
+                wa.draw_region(
+                    &format!("weapon_{}", c.weapon_id),
+                    c.x,
+                    c.y - 19.0,
+                    0.58,
+                    0.58,
+                    -18.0,
+                    WHITE,
+                );
+            }
         }
         if c.detonate_timer.is_some() {
-            draw_circle(c.x, c.y - 16.0, 20.0, Color::new(1.0, 0.2, 0.1, 0.45));
-        }
-        if c.is_mystery {
-            draw_text("?", c.x - 5.0, c.y - 8.0, 22.0, YELLOW);
+            draw_circle(c.x, c.y - 18.0, 22.0, Color::new(1.0, 0.2, 0.1, 0.45));
         }
     }
 
-    // 4. Power-ups
+    // 4. Power-ups (`DefineSprite_1255_power up` glowing colored orb + radial glass sphere!)
     for pu in &curr.powerups {
         let bob = (get_time() as f32 * 5.0 + pu.id as f32).sin() * 3.0;
-        let drawn = assets.props.as_ref().is_some_and(|at| {
-            at.draw_region("powerup", pu.x, pu.y - 14.0 + bob, 1.0, 1.0, 0.0, WHITE)
-        });
-        if !drawn {
-            draw_circle(pu.x, pu.y - 14.0 + bob, 13.0, GOLD);
+        let py = pu.y + bob;
+        let orb_col = if pu.is_mystery {
+            Color::new(0.25, 0.92, 1.0, 0.88)
+        } else {
+            match pu.kind {
+                PowerUpKind::Health50 => Color::new(0.25, 0.95, 0.42, 0.88),
+                PowerUpKind::FullHealth => Color::new(0.15, 1.0, 0.65, 0.92),
+                PowerUpKind::JumpBoost => Color::new(0.32, 0.82, 1.0, 0.88),
+                PowerUpKind::SpeedBoost => Color::new(1.0, 0.92, 0.22, 0.88),
+                PowerUpKind::Invincible => Color::new(1.0, 0.78, 0.15, 0.92),
+                PowerUpKind::ExtraLife => Color::new(1.0, 0.38, 0.82, 0.92),
+                PowerUpKind::Rage => Color::new(1.0, 0.24, 0.12, 0.92),
+            }
+        };
+        draw_circle(pu.x, py - 15.0, 14.5, Color::new(orb_col.r, orb_col.g, orb_col.b, 0.32));
+        draw_circle(pu.x, py - 15.0, 10.5, orb_col);
+        if let Some(at) = &assets.props {
+            at.draw_region("powerup", pu.x, py, 1.0, 1.0, 0.0, WHITE);
         }
+        let glyph = if pu.is_mystery {
+            "?"
+        } else {
+            match pu.kind {
+                PowerUpKind::Health50 | PowerUpKind::FullHealth => "+",
+                PowerUpKind::JumpBoost => "^",
+                PowerUpKind::SpeedBoost => ">",
+                PowerUpKind::Invincible => "*",
+                PowerUpKind::ExtraLife => "1UP",
+                PowerUpKind::Rage => "!",
+            }
+        };
+        let gw = measure_text(glyph, None, 15, 1.0).width;
+        draw_text(glyph, pu.x - gw * 0.5, py - 10.5, 15.0, WHITE);
     }
 
     // 5. Loose Plunger
@@ -497,9 +578,10 @@ fn render_assembled_puppet(
             }
         }
         if app.mouth != 0 && app.mouth != PART_NONE {
+            let mm = mat_mul(me, (1.0, 0.0, 0.0, 1.0, 0.9, 1.25));
             let mkey = format!("mouth_{}{}", app.mouth, expr_suffix);
-            if !parts.draw_affine(&mkey, me, tint) {
-                parts.draw_affine(&format!("mouth_{}", app.mouth), me, tint);
+            if !parts.draw_affine(&mkey, mm, tint) {
+                parts.draw_affine(&format!("mouth_{}", app.mouth), mm, tint);
             }
         }
     }

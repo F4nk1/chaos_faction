@@ -5,7 +5,7 @@ use crate::core::events::SimEvent;
 use crate::core::input::PlayerInput;
 use crate::core::map::MapCatalog;
 use crate::core::player::Appearance;
-use crate::core::rules::{FighterSlot, MatchConfig};
+use crate::core::rules::{CampaignCatalog, FighterSlot, GameMode, MatchConfig};
 use crate::core::weapon::WeaponCatalog;
 use crate::core::world::{WorldSnapshot, WorldState};
 use crate::net::protocol::{
@@ -13,8 +13,6 @@ use crate::net::protocol::{
 };
 use crate::net::{NetError, NetEvent, NetTransport, PeerId, SendMode};
 
-/// Authoritative Listen Server (Host) session.
-/// Runs `core::WorldState` at fixed 38 Hz, processes remote `ClientPacket`s, and broadcasts snapshots.
 pub struct HostSession<T: NetTransport> {
     pub transport: T,
     pub config: MatchConfig,
@@ -183,12 +181,20 @@ impl<T: NetTransport> HostSession<T> {
                 is_ai: false,
                 ai_level: 1,
                 appearance: m.appearance,
+                custom_lives: None,
                 owner_peer: Some(m.peer_id),
             });
         }
-        // Fill remaining slots with AI bots
-        let max_bots = MAX_PLAYERS.saturating_sub(slots.len());
-        let bots_to_add = self.bot_count.min(max_bots);
+        let max_bots = if self.config.mode == GameMode::Survival {
+            1
+        } else {
+            MAX_PLAYERS.saturating_sub(slots.len())
+        };
+        let bots_to_add = if self.config.mode == GameMode::Survival {
+            1
+        } else {
+            self.bot_count.min(max_bots)
+        };
         for b in 0..bots_to_add {
             let team = (slots.len() + 1) as u8;
             let char_id = ((self.config.map_id as usize * 3 + b * 5 + 14) % 42 + 1) as u8;
@@ -198,10 +204,86 @@ impl<T: NetTransport> HostSession<T> {
                 is_ai: true,
                 ai_level: self.bot_ai_level,
                 appearance: Appearance::from_character(char_id),
+                custom_lives: None,
                 owner_peer: None,
             });
         }
 
+        self.launch_world_with_slots(slots, maps, weapons);
+    }
+
+    /// Starts an authentic 15-stage Campaign level (`DefineSprite_1922_vs` + `DefineSprite_1891`).
+    pub fn start_campaign_level(
+        &mut self,
+        level_id: u8,
+        campaign: &CampaignCatalog,
+        maps: &MapCatalog,
+        weapons: &WeaponCatalog,
+    ) {
+        let lvl = campaign
+            .get(level_id)
+            .cloned()
+            .unwrap_or_else(|| CampaignCatalog::fallback().levels.remove(0));
+
+        self.config.map_id = lvl.level_id;
+        self.config.mode = GameMode::Campaign {
+            level_id: lvl.level_id,
+        };
+        self.config.lives = lvl.p1_lives;
+        self.config.mirror_map = false;
+
+        let mut slots = Vec::new();
+        // Team 1: Human Player(s)
+        for m in &self.members {
+            slots.push(FighterSlot {
+                name: m.name.clone(),
+                team: 1,
+                is_ai: false,
+                ai_level: 1,
+                appearance: m.appearance,
+                custom_lives: Some(lvl.p1_lives),
+                owner_peer: Some(m.peer_id),
+            });
+        }
+        // Optional Campaign AI Ally (Team 1)
+        if let Some((ally_char, ally_lives)) = lvl.ally {
+            if slots.len() < MAX_PLAYERS {
+                slots.push(FighterSlot {
+                    name: format!("{} [ALLY]", character_name(ally_char)),
+                    team: 1,
+                    is_ai: true,
+                    ai_level: 2,
+                    appearance: Appearance::from_character(ally_char),
+                    custom_lives: Some(ally_lives),
+                    owner_peer: None,
+                });
+            }
+        }
+        // Team 2: Stage Enemies / Bosses
+        for en in &lvl.enemies {
+            if slots.len() >= MAX_PLAYERS {
+                break;
+            }
+            slots.push(FighterSlot {
+                name: character_name(en.char_id).to_string(),
+                team: 2,
+                is_ai: true,
+                ai_level: en.ai_level,
+                appearance: Appearance::from_character(en.char_id),
+                custom_lives: Some(en.lives),
+                owner_peer: None,
+            });
+        }
+
+        self.launch_world_with_slots(slots, maps, weapons);
+    }
+
+    fn launch_world_with_slots(
+        &mut self,
+        slots: Vec<FighterSlot>,
+        maps: &MapCatalog,
+        weapons: &WeaponCatalog,
+    ) {
         let map = maps.get(self.config.map_id).clone();
         let world = WorldState::new(self.config.clone(), map, weapons.clone(), &slots);
         let initial_snapshot = world.snapshot();
@@ -227,7 +309,6 @@ impl<T: NetTransport> HostSession<T> {
         }
     }
 
-    /// Advances the authoritative Host simulation by 1 fixed 38 Hz tick and broadcasts state.
     pub fn step_tick(&mut self, local_input: PlayerInput) -> Vec<SimEvent> {
         self.poll_network();
 
@@ -255,7 +336,6 @@ impl<T: NetTransport> HostSession<T> {
         self.prev_snapshot = self.curr_snapshot.take().or_else(|| Some(snap.clone()));
         self.curr_snapshot = Some(snap.clone());
 
-        // Broadcast authoritative snapshot + events to all connected remote clients
         let peers = self.transport.connected_peers();
         if !peers.is_empty() {
             let has_critical = events.iter().any(|e| {
@@ -294,8 +374,6 @@ impl<T: NetTransport> HostSession<T> {
     }
 }
 
-/// Client session connected to an authoritative Host Listen Server.
-/// Sends local `PlayerInput` at 38 Hz, interpolates remote entities, and smoothly reconciles local position.
 pub struct ClientSession<T: NetTransport> {
     pub transport: T,
     pub host_peer: Option<PeerId>,
@@ -465,7 +543,6 @@ impl<T: NetTransport> ClientSession<T> {
         received_events
     }
 
-    /// Sends one tick's `PlayerInput` to the Host and records it for light local prediction.
     pub fn send_input_tick(&mut self, mut input: PlayerInput) {
         self.local_input_tick = self.local_input_tick.wrapping_add(1);
         input.tick = self.local_input_tick;

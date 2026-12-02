@@ -155,9 +155,13 @@ def parse_place(tt: int, tb: bytes):
         try:
             nul = tb.index(b"\x00", q)
             name = tb[q:nul].decode("latin1", errors="replace")
+            q = nul + 1
         except ValueError:
             name = None
-    return flags, depth, cid, mat, alpha_mul, name
+    clip_depth = 0
+    if flags & 0x40 and q + 2 <= len(tb):
+        clip_depth = struct.unpack("<H", tb[q : q + 2])[0]
+    return flags, depth, cid, mat, alpha_mul, name, clip_depth
 
 
 def mat_mul(m1, m2):
@@ -191,6 +195,9 @@ class SwfDatabase:
         self.sprites = {}  # cid -> (fcnt, tags, labels_dict)
         self.shapes = {}   # cid -> (xmin, ymin, xmax, ymax)
         self.svg_cache = {}  # cid -> (body_xml, defs_xml)
+        self.clip_masks = {}   # clip_id -> list of (scid, mat)
+        self.clip_bboxes = {}  # clip_id -> (xmin, ymin, xmax, ymax)
+        self._next_clip_id = 1
 
         for tt, tb in top_tags:
             if tt == 39:
@@ -218,7 +225,7 @@ class SwfDatabase:
         return max(1, min(fcnt, int(frame_spec)))
 
     def eval_display_list(self, cid: int, target_frame: int):
-        """Returns sorted list of `(depth, child_cid, mat, alpha, name)` at `target_frame`."""
+        """Returns sorted list of `(depth, child_cid, mat, alpha, name, clip_depth)` at `target_frame`."""
         if cid not in self.sprites:
             return []
         _, stags, _ = self.sprites[cid]
@@ -233,15 +240,45 @@ class SwfDatabase:
                 d = struct.unpack("<H", tb[:2])[0]
                 disp.pop(d, None)
             elif tt in (26, 70):
-                _fl, d, c, m, al, nm = parse_place(tt, tb)
-                prev = disp.get(d, (None, IDENTITY_MAT, 1.0, None))
+                fl, d, c, m, al, nm, cd = parse_place(tt, tb)
+                prev = disp.get(d, (None, IDENTITY_MAT, 1.0, None, 0))
                 disp[d] = (
                     c if c is not None else prev[0],
                     m if m is not None else prev[1],
                     al if al is not None else prev[2],
                     nm if nm is not None else prev[3],
+                    cd if (fl & 0x40) else prev[4],
                 )
-        return [(d, c, m, al, nm) for d, (c, m, al, nm) in sorted(disp.items()) if c is not None]
+        return [
+            (d, c, m, al, nm, cd)
+            for d, (c, m, al, nm, cd) in sorted(disp.items())
+            if c is not None
+        ]
+
+    def register_clip_mask(self, mask_placements):
+        raw = [(scid, mat) for scid, mat, _al, _cl in mask_placements if scid in self.shapes]
+        if not raw:
+            return None
+        xmin = ymin = 1e9
+        xmax = ymax = -1e9
+        for scid, mat in raw:
+            b = self.shapes[scid]
+            a, b0, c0, d0, tx, ty = mat
+            for px in (b[0], b[2]):
+                for py in (b[1], b[3]):
+                    gx = px * a + py * c0 + tx
+                    gy = px * b0 + py * d0 + ty
+                    xmin = min(xmin, gx)
+                    xmax = max(xmax, gx)
+                    ymin = min(ymin, gy)
+                    ymax = max(ymax, gy)
+        if xmin >= xmax or ymin >= ymax:
+            return None
+        cid_k = self._next_clip_id
+        self._next_clip_id += 1
+        self.clip_masks[cid_k] = raw
+        self.clip_bboxes[cid_k] = (xmin, ymin, xmax, ymax)
+        return cid_k
 
     def get_shape_svg_parts(self, cid: int):
         if cid in self.svg_cache:
@@ -277,24 +314,45 @@ class SwfDatabase:
         skip_fn=None,
         child_frame_fn=None,
         depth_limit: int = 10,
+        active_clips=(),
     ):
-        """Recursively collects `(shape_cid, world_mat, alpha)` in exact Flash back-to-front paint order."""
+        """Recursively collects `(shape_cid, world_mat, alpha, clip_tuple)` in exact Flash paint order."""
         if depth_limit <= 0 or parent_alpha <= 0.01:
             return []
         if cid in self.shapes:
-            return [(cid, parent_mat, parent_alpha)]
+            return [(cid, parent_mat, parent_alpha, active_clips)]
         if cid not in self.sprites:
             return []
 
         tframe = self.resolve_frame(cid, frame_spec)
         items = self.eval_display_list(cid, tframe)
         out = []
-        for depth, child_cid, mat, alpha, name in items:
+        local_clips = []  # list of (expire_depth, clip_key)
+        for depth, child_cid, mat, alpha, name, clip_d in items:
+            local_clips = [(ed, ck) for (ed, ck) in local_clips if depth <= ed]
+            eff_cd = clip_d
+            if cid == 5290 and name == "mask":
+                eff_cd = depth + 5
+            if eff_cd > 0:
+                m_shapes = self.collect_shapes(
+                    child_cid,
+                    frame_spec=1,
+                    parent_mat=mat_mul(parent_mat, mat),
+                    parent_alpha=1.0,
+                    depth_limit=depth_limit - 1,
+                    active_clips=(),
+                )
+                ck = self.register_clip_mask(m_shapes)
+                if ck is not None:
+                    local_clips.append((eff_cd, ck))
+                continue
+
             if skip_fn and skip_fn(cid, depth, child_cid, name):
                 continue
             wmat = mat_mul(parent_mat, mat)
             walp = parent_alpha * alpha
             cframe = child_frame_fn(cid, child_cid, name) if child_frame_fn else 1
+            comb_clips = active_clips + tuple(ck for _, ck in local_clips)
             out.extend(
                 self.collect_shapes(
                     child_cid,
@@ -304,6 +362,7 @@ class SwfDatabase:
                     skip_fn=skip_fn,
                     child_frame_fn=child_frame_fn,
                     depth_limit=depth_limit - 1,
+                    active_clips=comb_clips,
                 )
             )
         return out
@@ -316,9 +375,8 @@ class SwfDatabase:
         pad_logical: float = 3.0,
     ):
         """
-        Renders `[(shape_cid, mat, alpha), ...]` via `rsvg-convert` at `zoom` scale.
-        Returns `(PIL.Image, logical_xmin, logical_ymin)` where `(0, 0)` in Flash coordinates
-        is located at `(-logical_xmin * zoom, -logical_ymin * zoom)` in the returned PNG!
+        Renders `[(shape_cid, mat, alpha, clip_tuple), ...]` via `rsvg-convert` at `zoom` scale,
+        including exact SVG `<clipPath>` geometry for SWF `ClipDepth` & `setMask` layers!
         """
         if not shape_Placements:
             return None
@@ -328,32 +386,77 @@ class SwfDatabase:
         groups = []
         defs_list = []
         seen_defs = set()
+        used_clips = set()
 
-        for scid, mat, alpha in shape_Placements:
+        for entry in shape_Placements:
+            scid, mat, alpha = entry[0], entry[1], entry[2]
+            clip_tuple = entry[3] if len(entry) > 3 else ()
             if scid not in self.shapes:
                 continue
             body_xml, defs_xml = self.get_shape_svg_parts(scid)
             if not body_xml:
                 continue
-            if defs_xml and scid not in seen_defs:
-                seen_defs.add(scid)
-                defs_list.append(defs_xml)
 
             b = self.shapes[scid]
             a, b0, c0, d0, tx, ty = mat
+            sx0 = sy0 = 1e9
+            sx1 = sy1 = -1e9
             for px in (b[0], b[2]):
                 for py in (b[1], b[3]):
                     gx = px * a + py * c0 + tx
                     gy = px * b0 + py * d0 + ty
-                    xmin = min(xmin, gx)
-                    xmax = max(xmax, gx)
-                    ymin = min(ymin, gy)
-                    ymax = max(ymax, gy)
+                    sx0 = min(sx0, gx)
+                    sx1 = max(sx1, gx)
+                    sy0 = min(sy0, gy)
+                    sy1 = max(sy1, gy)
+
+            culled = False
+            for ck in clip_tuple:
+                cb = self.clip_bboxes.get(ck)
+                if cb:
+                    sx0 = max(sx0, cb[0])
+                    sy0 = max(sy0, cb[1])
+                    sx1 = min(sx1, cb[2])
+                    sy1 = min(sy1, cb[3])
+                    if sx0 >= sx1 or sy0 >= sy1:
+                        culled = True
+                        break
+            if culled:
+                continue
+
+            if defs_xml and scid not in seen_defs:
+                seen_defs.add(scid)
+                defs_list.append(defs_xml)
+
+            xmin = min(xmin, sx0)
+            xmax = max(xmax, sx1)
+            ymin = min(ymin, sy0)
+            ymax = max(ymax, sy1)
 
             op_attr = f' opacity="{alpha:.3f}"' if alpha < 0.995 else ""
-            groups.append(
-                f'<g transform="matrix({a:.5f},{b0:.5f},{c0:.5f},{d0:.5f},{tx:.3f},{ty:.3f})"{op_attr}>{body_xml}</g>'
-            )
+            node = f'<g transform="matrix({a:.5f},{b0:.5f},{c0:.5f},{d0:.5f},{tx:.3f},{ty:.3f})"{op_attr}>{body_xml}</g>'
+            for ck in reversed(clip_tuple):
+                used_clips.add(ck)
+                node = f'<g clip-path="url(#cp_{ck})">{node}</g>'
+            groups.append(node)
+
+        for ck in sorted(used_clips):
+            cpaths = []
+            for mscid, mmat in self.clip_masks.get(ck, []):
+                mbody, _mdefs = self.get_shape_svg_parts(mscid)
+                if not mbody:
+                    continue
+                ma, mb0, mc0, md0, mtx, mty = mmat
+                t_attr = f'transform="matrix({ma:.5f},{mb0:.5f},{mc0:.5f},{md0:.5f},{mtx:.3f},{mty:.3f})"'
+                for pm in re.finditer(r"<path\b([^>]*?)/?>", mbody, flags=re.DOTALL):
+                    attrs = pm.group(1)
+                    if 'fill="none"' in attrs:
+                        continue
+                    dm = re.search(r'\bd="([^"]+)"', attrs)
+                    if dm:
+                        cpaths.append(f'<path d="{dm.group(1)}" clip-rule="evenodd" {t_attr}/>')
+            if cpaths:
+                defs_list.append(f'<clipPath id="cp_{ck}">{"".join(cpaths)}</clipPath>')
 
         if not groups or xmin >= xmax or ymin >= ymax:
             return None
@@ -547,7 +650,7 @@ def extract_hd_atlases(db: SwfDatabase):
             return []
         items = db.eval_display_list(cid, db.resolve_frame(cid, frame_spec))
         grips = []
-        for idx, (_d, ccid, mat, _al, _nm) in enumerate(items):
+        for idx, (_d, ccid, mat, _al, _nm, _cd) in enumerate(items):
             wmat = mat_mul(parent_mat, mat)
             if ccid == 1213:
                 # in_front = True if placed above weapon body (idx > 0)
@@ -571,8 +674,8 @@ def extract_hd_atlases(db: SwfDatabase):
 
     # Props, Projectiles & Real Map Hazards Atlas
     prop_specs = [
-        ("crate", 1223, 8),
-        ("powerup", 1255, 12),
+        ("crate", 1223, 19),
+        ("powerup", 1255, 8),
         ("plunger", 2883, 1),
         ("rpg", 380, 1),
         ("hm", 423, 1),
@@ -602,11 +705,13 @@ def extract_hd_atlases(db: SwfDatabase):
         ("explosion", 2684, 6),
     ]
     prop_entries = []
-    skip_coll = lambda _pcid, _d, ccid, _nm: ccid in COLLIDER_CIDS
+    skip_coll = lambda _pcid, _d, ccid, _nm: ccid in COLLIDER_CIDS or ccid == 779
+    crate_child_fn = lambda _pcid, ccid, _nm: 12 if ccid == 731 else (2 if ccid == 734 else 1)
     for key, scid, fnum in prop_specs:
         if scid not in db.sprites:
             continue
-        sh = db.collect_shapes(scid, frame_spec=fnum, skip_fn=skip_coll)
+        cfn = crate_child_fn if key == "crate" else None
+        sh = db.collect_shapes(scid, frame_spec=fnum, skip_fn=skip_coll, child_frame_fn=cfn)
         if not sh:
             # Try scanning frames for first visible vector geometry
             fcnt = db.sprites[scid][0]
@@ -683,7 +788,8 @@ def sprite_bounds_frame1(db: SwfDatabase, cid: int):
         return (-100.0, 0.0, 100.0, 20.0)
     xmin = ymin = 1e9
     xmax = ymax = -1e9
-    for scid, mat, _al in sh:
+    for entry in sh:
+        scid, mat = entry[0], entry[1]
         b = db.shapes[scid]
         a, b0, c0, d0, tx, ty = mat
         for px in (b[0], b[2]):
@@ -736,7 +842,7 @@ def extract_hd_maps(db: SwfDatabase):
                 skip_fn=lambda _p, _d, ccid, nm: is_collider_instance(ccid, nm),
             )
             fg_shapes = []
-            for _d, ccid, mat, _al, nm in db.eval_display_list(3375, 3):
+            for _d, ccid, mat, _al, nm, _cd in db.eval_display_list(3375, 3):
                 if nm and nm.startswith("f") and nm[1:].isdigit():
                     wmat = mat_mul(tower_offset, mat)
                     sx, _r0, _r1, sy, tx, ty = wmat
@@ -766,12 +872,23 @@ def extract_hd_maps(db: SwfDatabase):
             lvl_items = db.eval_display_list(5290, lid)
             # In frame_903/DoAction.as L1759, players are placed just below `Items2` depth!
             # Everything below `Items2` is Layer 1 (stage behind players); everything above `Items2` is Layer 2 (foreground in front of players)!
-            items2_depth = next((d for d, _c, _m, _a, nm in lvl_items if nm == "Items2"), 500)
+            items2_depth = next((d for d, _c, _m, _a, nm, _cd in lvl_items if nm == "Items2"), 500)
 
             stage_shapes = []
             fg_shapes = []
-            for d, ccid, mat, al, nm in lvl_items:
-                if nm == "dark":
+            top_clips = []  # (expire_depth, clip_key)
+            for d, ccid, mat, al, nm, cd in lvl_items:
+                top_clips = [(ed, ck) for (ed, ck) in top_clips if d <= ed]
+                if nm in ("dark", "gravefill"):
+                    continue
+                eff_cd = cd
+                if nm == "mask":
+                    eff_cd = d + 5
+                if eff_cd > 0:
+                    m_shapes = db.collect_shapes(ccid, frame_spec=1, parent_mat=mat, parent_alpha=1.0)
+                    ck = db.register_clip_mask(m_shapes)
+                    if ck is not None:
+                        top_clips.append((eff_cd, ck))
                     continue
                 if nm and nm.startswith("f") and nm[1:].isdigit() and ccid in COLLIDER_CIDS:
                     sx, _r0, _r1, sy, tx, ty = mat
@@ -813,6 +930,7 @@ def extract_hd_maps(db: SwfDatabase):
                         parent_mat=mat,
                         parent_alpha=al,
                         skip_fn=lambda _p, _dd, c2, n2: is_collider_instance(c2, n2),
+                        active_clips=tuple(ck for _, ck in top_clips),
                     )
                     if d > items2_depth or nm in FG_NAMES:
                         fg_shapes.extend(sub_shapes)
@@ -977,7 +1095,7 @@ def extract_player_animations(db: SwfDatabase):
             d = struct.unpack("<H", tb[:2])[0]
             disp.pop(d, None)
         elif tt in (26, 70):
-            _fl, d, c, m, al, nm = parse_place(tt, tb)
+            _fl, d, c, m, al, nm, _cd = parse_place(tt, tb)
             prev = disp.get(d, (None, IDENTITY_MAT, 1.0, None))
             disp[d] = (
                 c if c is not None else prev[0],

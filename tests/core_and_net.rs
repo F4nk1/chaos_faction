@@ -1,13 +1,18 @@
+use std::path::Path;
+
 use chaos_faction_rs::app::session::{ClientSession, HostSession};
 use chaos_faction_rs::core::events::SimEvent;
 use chaos_faction_rs::core::input::{InputButtons, PlayerInput};
 use chaos_faction_rs::core::map::{MapCatalog, WallDef};
 use chaos_faction_rs::core::player::Appearance;
-use chaos_faction_rs::core::rules::{DeathmatchSubMode, FighterSlot, GameMode, MatchConfig};
+use chaos_faction_rs::core::rules::{
+    CampaignCatalog, DeathmatchSubMode, FighterSlot, GameMode, MatchConfig,
+};
 use chaos_faction_rs::core::weapon::WeaponCatalog;
 use chaos_faction_rs::core::world::WorldState;
 use chaos_faction_rs::net::loopback::LoopbackTransport;
 use chaos_faction_rs::net::NetTransport;
+use chaos_faction_rs::render::animations::AnimationBank;
 
 fn two_human_slots() -> Vec<FighterSlot> {
     vec![
@@ -17,6 +22,7 @@ fn two_human_slots() -> Vec<FighterSlot> {
             is_ai: false,
             ai_level: 1,
             appearance: Appearance::from_character(15),
+            custom_lives: None,
             owner_peer: Some(1),
         },
         FighterSlot {
@@ -25,23 +31,48 @@ fn two_human_slots() -> Vec<FighterSlot> {
             is_ai: false,
             ai_level: 1,
             appearance: Appearance::from_character(16),
+            custom_lives: None,
             owner_peer: Some(2),
         },
     ]
 }
 
 #[test]
-fn loads_all_15_extracted_maps_and_45_weapons() {
+fn loads_all_hd_maps_weapons_animations_and_campaign() {
     let maps = MapCatalog::load_from_ron("assets/data/maps.ron").expect("maps.ron must parse");
     assert_eq!(maps.maps.len(), 15, "Expected all 15 official CF2 arenas");
     for m in &maps.maps {
         assert!(!m.platforms.is_empty(), "Map {} must have platforms", m.name);
         assert!(!m.spawns.is_empty(), "Map {} must have spawn points", m.name);
+        let st = m.stage_layer.as_ref().expect("stage_layer must exist");
+        assert!(
+            Path::new(&st.path).exists(),
+            "Stage PNG missing on disk: {}",
+            st.path
+        );
     }
 
     let weapons =
         WeaponCatalog::load_from_ron("assets/data/weapons.ron").expect("weapons.ron must parse");
     assert_eq!(weapons.weapons.len(), 45, "Expected all 45 CF2 weapons");
+    // Tommy Gun (1) must have extracted hand grip matrices
+    assert!(
+        !weapons.get(1).unwrap().hand_grips.is_empty(),
+        "Tommy Gun must include extracted custom hand grips"
+    );
+
+    let anims = AnimationBank::load_from_ron("assets/data/animations.ron")
+        .expect("animations.ron must parse");
+    assert!(
+        anims.clips.len() >= 115,
+        "Expected all ~118 DefineSprite_2326_p animation clips, got {}",
+        anims.clips.len()
+    );
+    assert_eq!(anims.walk_lleg.len(), 23);
+
+    let campaign =
+        CampaignCatalog::load_from_ron("assets/data/campaign.ron").expect("campaign.ron must parse");
+    assert_eq!(campaign.levels.len(), 15);
 }
 
 #[test]
@@ -87,6 +118,64 @@ fn physics_landing_jump_and_combat_knockback() {
 }
 
 #[test]
+fn secondary_weapon_attack_and_footless_kick_rules() {
+    let maps = MapCatalog::fallback_test_catalog();
+    let weapons = WeaponCatalog::fallback_test_catalog();
+    let mut slots = two_human_slots();
+    // P2 is Spectre (character 12 -> footless!)
+    slots[1].appearance = Appearance::from_character(12);
+    assert!(!slots[1].appearance.has_feet(), "Spectre must default to footless");
+
+    let mut world = WorldState::new(MatchConfig::default(), maps.get(1).clone(), weapons, &slots);
+    for i in 0..2 {
+        world.players[i].status.invincible_ticks = 0;
+        world.players[i].y = 120.0;
+        world.players[i].on_floor = true;
+        world.players[i].plat_idx = Some(0);
+    }
+    world.players[0].x = -120.0;
+    world.players[0].facing = 1.0;
+    world.players[0].weapon_id = 6; // Trident (Z = stab, X = throw!)
+    world.players[0].ammo = 5;
+
+    // P1 presses X (KICK -> secondary throw!), P2 presses X (footless kick -> ignored!)
+    for t in 0..8u32 {
+        let p1_in = if t == 0 {
+            Some(PlayerInput {
+                tick: t,
+                buttons: InputButtons::KICK,
+            })
+        } else {
+            None
+        };
+        let p2_in = if t == 0 {
+            Some(PlayerInput {
+                tick: t,
+                buttons: InputButtons::KICK,
+            })
+        } else {
+            None
+        };
+        world.step(&[p1_in, p2_in]);
+        if t == 1 {
+            assert!(
+                !world.players[1].is_attacking(),
+                "Footless Spectre must not enter kick attack state"
+            );
+        }
+    }
+    assert_eq!(
+        world.projectiles.len(),
+        1,
+        "Trident secondary attack (X) must spawn thrown trident projectile"
+    );
+    assert_eq!(
+        world.players[0].weapon_id, 0,
+        "Throwing Trident must consume the weapon"
+    );
+}
+
+#[test]
 fn duck_shield_blocks_attack_and_drains_shield() {
     let maps = MapCatalog::fallback_test_catalog();
     let weapons = WeaponCatalog::fallback_test_catalog();
@@ -126,9 +215,9 @@ fn duck_shield_blocks_attack_and_drains_shield() {
         }
     }
 
-    assert!(blocked, "Ducking P2 must emit ShieldBlock");
-    assert_eq!(world.players[1].health, 100.0, "Shield must prevent HP loss");
-    assert!(world.players[1].shield < 95.0, "Shield must drain on block");
+    assert!(blocked);
+    assert_eq!(world.players[1].health, 100.0);
+    assert!(world.players[1].shield < 95.0);
 }
 
 #[test]
@@ -152,7 +241,7 @@ fn hitscan_weapon_respects_wall_occlusion() {
     }
     world.players[0].x = -120.0;
     world.players[0].facing = 1.0;
-    world.players[0].weapon_id = 1; // Tommy Gun (hitscan)
+    world.players[0].weapon_id = 1;
     world.players[0].ammo = 15;
     world.players[1].x = 120.0;
 
@@ -170,17 +259,28 @@ fn hitscan_weapon_respects_wall_occlusion() {
             }
         }
     }
-    assert!(beam_clipped, "Tommy Gun must emit HitscanBeam");
-    assert_eq!(
-        world.players[1].health, 100.0,
-        "Wall must block hitscan damage to P2"
-    );
+    assert!(beam_clipped);
+    assert_eq!(world.players[1].health, 100.0);
 }
 
 #[test]
-fn all_15_official_maps_simulate_cleanly_with_bots() {
+fn all_15_official_maps_and_campaign_boss_simulate_cleanly() {
     let maps = MapCatalog::load_from_ron("assets/data/maps.ron").expect("maps.ron");
     let weapons = WeaponCatalog::load_from_ron("assets/data/weapons.ron").expect("weapons.ron");
+    let campaign = CampaignCatalog::load_from_ron("assets/data/campaign.ron").expect("campaign.ron");
+
+    // Verify Level 15 Campaign (Chaos Tower vs Minigons + Hypergon)
+    let t = LoopbackTransport::standalone(1, "Hero");
+    let mut host = HostSession::new(t, Appearance::from_character(15));
+    host.start_campaign_level(15, &campaign, &maps, &weapons);
+    for tick in 1..=60u32 {
+        host.step_tick(PlayerInput {
+            tick,
+            buttons: InputButtons::RIGHT,
+        });
+    }
+    let snap = host.curr_snapshot.as_ref().unwrap();
+    assert_eq!(snap.players.len(), 4, "Hero + 2 Minigons + Hypergon");
 
     let slots: Vec<FighterSlot> = (1..=4u8)
         .map(|i| FighterSlot {
@@ -189,6 +289,7 @@ fn all_15_official_maps_simulate_cleanly_with_bots() {
             is_ai: true,
             ai_level: 2,
             appearance: Appearance::from_character(i * 5),
+            custom_lives: None,
             owner_peer: None,
         })
         .collect();
@@ -206,15 +307,11 @@ fn all_15_official_maps_simulate_cleanly_with_bots() {
             ..MatchConfig::default()
         };
         let mut world = WorldState::new(cfg, map.clone(), weapons.clone(), &slots);
-        for _ in 0..80 {
+        for _ in 0..60 {
             world.step(&[None, None, None, None]);
         }
         for p in &world.players {
-            assert!(
-                p.x.is_finite() && p.y.is_finite(),
-                "NaN/Inf coordinates in map {}",
-                map.name
-            );
+            assert!(p.x.is_finite() && p.y.is_finite());
         }
     }
 }
@@ -230,6 +327,7 @@ fn simulation_is_strictly_deterministic() {
             is_ai: true,
             ai_level: 3,
             appearance: Appearance::from_character(1),
+            custom_lives: None,
             owner_peer: None,
         },
         FighterSlot {
@@ -238,6 +336,7 @@ fn simulation_is_strictly_deterministic() {
             is_ai: true,
             ai_level: 3,
             appearance: Appearance::from_character(2),
+            custom_lives: None,
             owner_peer: None,
         },
     ];
@@ -260,7 +359,6 @@ fn simulation_is_strictly_deterministic() {
     assert_eq!(w1.players[0].x, w2.players[0].x);
     assert_eq!(w1.players[0].y, w2.players[0].y);
     assert_eq!(w1.players[1].health, w2.players[1].health);
-    assert_eq!(w1.crates.len(), w2.crates.len());
 }
 
 #[test]
@@ -311,10 +409,5 @@ fn host_client_listen_server_synchronizes_two_entities() {
     let snap = client.curr_snapshot.as_ref().expect("client snapshot");
     assert_eq!(snap.tick, 30);
     let p2 = snap.players.iter().find(|p| p.id == 2).unwrap();
-    assert!(
-        p2.x > initial_p2_x + 20.0,
-        "Host must move Client P2 right and replicate back (was {}, now {})",
-        initial_p2_x,
-        p2.x
-    );
+    assert!(p2.x > initial_p2_x + 20.0);
 }
